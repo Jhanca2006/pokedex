@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pokédex Nacional</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <h1>Pokédex Nacional</h1>
+
+  <div class="controls">
+    <select id="region-selector">
+      <option value="kanto">Kanto</option>
+      <option value="johto">Johto</option>
+      <option value="hoenn">Hoenn</option>
+      <option value="sinnoh">Sinnoh</option>
+      <option value="unova">Unova</option>
+      <option value="kalos">Kalos</option>
+    </select>
+    <input id="search" type="text" placeholder="Buscar por nombre o número..." />
+    <button id="show-captured">Ver solo capturados</button>
+    <button id="show-all">Ver todos</button>
+    <button id="toggle-dark" class="toggle-dark">🌙 Modo Oscuro</button>
+
+  </div>
+
+  <div id="pokedex"></div>
+
+  <!-- Modal -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-content">
+      <span id="close" class="close">&times;</span>
+      <img id="modal-image" />
+      <h2 id="modal-name"></h2>
+      <p id="modal-number"></p>
+      <p id="modal-bio" class="bio"></p>
+      <div id="modal-types"></div>
+      <div id="modal-weaknesses"></div>
+      <p id="modal-height"></p>
+      <p id="modal-weight"></p>
+      <p id="modal-exp"></p>
+      <div id="modal-evolutions"></div>
+    </div>
+  </div>
+
+<script>
+const api = '/api/v2/pokemon';
+const pokedex = document.getElementById('pokedex');
+const regionSel = document.getElementById('region-selector');
+const search = document.getElementById('search');
+const modal = document.getElementById('modal');
+const closeBtn = document.getElementById('close');
+
+let all = [];
+let captured = new Set();
+
+async function loadRegion() {
+  try {
+    const region = regionSel.value;
+    const res = await fetch(`${api}/region/${region}`);
+    all = await res.json();
+    captured = new Set(all.filter(p => p.captured).map(p => p.number));
+    render(all);
+  } catch (err) {
+    console.error('❌ Error cargando la región:', err);
+    pokedex.innerHTML = '<p>Error al cargar los Pokémon.</p>';
+  }
+}
+
+function render(list) {
+  pokedex.innerHTML = '';
+  list.forEach(p => {
+    const card = document.createElement('div');
+    card.className = `card ${captured.has(p.number) ? 'captured' : ''}`;
+    card.innerHTML = `
+      <img src="${p.image}" alt="${p.name}" />
+      <h3>${capitalize(p.name)}</h3>
+      <p>#${p.number}</p>
+      <div class="types">${p.types.map(t => `<span class="type type-${t}">${t}</span>`).join('')}</div>
+    `;
+    card.onclick = async () => {
+      try {
+        await fetch(`${api}/${p.number}/capture`, { method: 'POST' });
+        captured.add(p.number);
+        card.classList.add('captured');
+        showModal(p.number);
+      } catch (err) {
+        console.error('❌ Error al capturar:', err);
+      }
+    };
+    pokedex.appendChild(card);
+  });
+}
+
+async function showModal(num) {
+  try {
+    const res = await fetch(`${api}/${num}`);
+    const data = await res.json();
+
+    document.getElementById('modal-image').src = data.image;
+    document.getElementById('modal-name').textContent = capitalize(data.name);
+    document.getElementById('modal-number').textContent = 'N.º ' + data.number;
+    document.getElementById('modal-bio').textContent = data.biography;
+    document.getElementById('modal-height').textContent = `Altura: ${data.height / 10} m`;
+    document.getElementById('modal-weight').textContent = `Peso: ${data.weight / 10} kg`;
+    document.getElementById('modal-exp').textContent = `Exp: ${data.base_experience}`;
+
+    document.getElementById('modal-types').innerHTML = data.types
+      .map(t => `<span class="type type-${t}">${t}</span>`)
+      .join('');
+
+    document.getElementById('modal-weaknesses').innerHTML =
+      '<strong>Debilidades:</strong> ' +
+      data.weaknesses.map(w => `<span class="type type-${w}">${w}</span>`).join(' ');
+
+    const evoContainer = document.getElementById('modal-evolutions');
+    if (data.evolutions.length > 1) {
+      evoContainer.innerHTML = '<strong>Evoluciones:</strong><div class="evo-chain"></div>';
+      const evoChain = evoContainer.querySelector('.evo-chain');
+      for (const evoName of data.evolutions) {
+        const found = all.find(p => p.name === evoName);
+        if (found) {
+          const evoCard = document.createElement('div');
+          evoCard.className = 'evo-card';
+          evoCard.innerHTML = `
+            <img src="${found.image}" alt="${evoName}" title="${evoName}" />
+            <p>${capitalize(evoName)}</p>
+          `;
+          evoCard.onclick = () => showModal(found.number);
+          evoChain.appendChild(evoCard);
+        } else {
+          evoChain.innerHTML += `<p>${capitalize(evoName)}</p>`;
+        }
+      }
+    } else {
+      evoContainer.innerHTML = '<strong>Evoluciones:</strong> No tiene.';
+    }
+
+    const typeColor = getComputedStyle(document.documentElement)
+      .getPropertyValue(`--color-${data.types[0]}`) || '#000';
+    modal.querySelector('.modal-content').style.border = `4px solid ${typeColor.trim()}`;
+    modal.classList.remove('hidden');
+  } catch (error) {
+    console.error('❌ Error al obtener detalles del Pokémon:', error);
+  }
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+regionSel.onchange = loadRegion;
+
+search.oninput = () => {
+  const value = search.value.toLowerCase();
+  const filtered = all.filter(p =>
+    p.name.includes(value) || p.number.toString().includes(value)
+  );
+  render(filtered);
+};
+
+document.getElementById('show-captured').onclick = () => {
+  const capturedList = all.filter(p => captured.has(p.number));
+  render(capturedList);
+};
+
+document.getElementById('show-all').onclick = () => {
+  render(all);
+};
+
+closeBtn.onclick = () => modal.classList.add('hidden');
+window.onclick = e => {
+  if (e.target === modal) modal.classList.add('hidden');
+};
+
+loadRegion();
+</script>
+<script>
+  const toggleBtn = document.getElementById('toggle-dark');
+  const prefersDark = localStorage.getItem('pokedex-dark') === 'true';
+
+  if (prefersDark) {
+    document.body.classList.add('dark');
+    toggleBtn.textContent = '☀️ Modo Claro';
+  }
+
+  toggleBtn.onclick = () => {
+    document.body.classList.toggle('dark');
+    const isDark = document.body.classList.contains('dark');
+    toggleBtn.textContent = isDark ? '☀️ Modo Claro' : '🌙 Modo Oscuro';
+    localStorage.setItem('pokedex-dark', isDark);
+  };
+</script>
+
+
+</body>
+</html>
